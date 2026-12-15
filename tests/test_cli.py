@@ -4,6 +4,7 @@
 
 from __future__ import annotations
 
+import json
 import runpy
 import sys
 from pathlib import Path
@@ -11,6 +12,7 @@ from pathlib import Path
 import pytest
 
 from resumove import __version__
+from resumove.archive import Manifest, build, sha256
 from resumove.cli import main, report
 from resumove.mover import MovePlan
 from resumove.store import Session
@@ -73,3 +75,20 @@ def test_module_entry_point(monkeypatch, capsys) -> None:
         runpy.run_module("resumove", run_name="__main__")
     assert caught.value.code == 0
     assert __version__ in capsys.readouterr().out
+
+
+def test_main_receive(config: Path, tmp_path: Path, capsys) -> None:
+    project_dir = make_session(config, cwd=str(tmp_path))
+    transcript = project_dir / f"{SESSION_ID}.jsonl"
+    manifest = Manifest(
+        SESSION_ID, str(tmp_path), str(project_dir / SESSION_ID), sha256(transcript.read_bytes())
+    )
+    sent = tmp_path / "sent.tar.xz"
+    sent.write_bytes(build(transcript, manifest, {}))
+    assert main(["receive", str(sent)]) == 1
+    assert "is already here" in capsys.readouterr().err
+    transcript.unlink()
+    target = tmp_path / "there"
+    target.mkdir()
+    assert main(["receive", str(sent), "--root", str(target)]) == 0
+    assert json.loads(capsys.readouterr().out)["cwd"] == str(target)
