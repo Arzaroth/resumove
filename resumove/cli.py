@@ -16,6 +16,8 @@ from .errors import MoveError
 from .mover import MovePlan, execute, plan_move
 from .paths import config_dir
 from .receiver import receive
+from .sender import Remote, SendOptions, SendResult, parse_remote, send
+from .transport import names as transport_names
 
 PROG = "resumove"
 
@@ -26,7 +28,22 @@ def build_parser() -> argparse.ArgumentParser:
         description="Move a Claude Code conversation so `claude --resume` works from a new folder.",
     )
     parser.add_argument("session_id", help="id of the conversation to move")
-    parser.add_argument("target", type=Path, help="folder to resume the conversation from")
+    parser.add_argument(
+        "target",
+        help="folder to resume the conversation from, or HOST:[DIR] on another machine "
+        "(DIR defaults to the same path there)",
+    )
+    remote = parser.add_argument_group("to another machine (HOST:[DIR])")
+    remote.add_argument(
+        "--dirty", action="store_true", help="carry unpushed commits and uncommitted changes"
+    )
+    remote.add_argument("--copy", action="store_true", help="keep the conversation here too")
+    remote.add_argument("--clone", action="store_true", help="clone origin there if DIR is missing")
+    remote.add_argument(
+        "--transport",
+        choices=transport_names(),
+        help="force a transport (default: the fastest both sides have)",
+    )
     parser.add_argument("--version", action="version", version=f"%(prog)s {__version__}")
     return parser
 
@@ -52,6 +69,25 @@ def report(plan: MovePlan) -> str:
     )
 
 
+def report_sent(result: SendResult, remote: Remote) -> str:
+    session_id = result.prepared.manifest.session_id
+    received = result.received
+    how = [] if not received.worktree_created else ["new worktree"]
+    if received.cloned:
+        how.append("cloned")
+    detail = f" ({', '.join(how)})" if how else ""
+    resume = f"cd {shlex.quote(received.cwd)} && claude --resume {session_id}"
+    lines = [
+        f"{'moved' if result.removed else 'copied'} {session_id}",
+        f"  from {result.prepared.manifest.source_cwd}",
+        f"  to   {remote.host}:{received.cwd}{detail}",
+        f"  over {result.transport}",
+        *(f"note: {warning}" for warning in result.warnings),
+        f"resume with: ssh -t {shlex.quote(remote.host)} {shlex.quote(resume)}",
+    ]
+    return "\n".join(lines)
+
+
 def main_receive(argv: Sequence[str]) -> int:
     args = build_receive_parser().parse_args(argv)
     try:
@@ -67,9 +103,18 @@ def main(argv: Sequence[str] | None = None) -> int:
     argv = sys.argv[1:] if argv is None else list(argv)
     if argv[:1] == ["receive"]:
         return main_receive(argv[1:])
-    args = build_parser().parse_args(argv)
+    parser = build_parser()
+    args = parser.parse_args(argv)
+    remote = parse_remote(args.target)
     try:
-        plan = plan_move(config_dir(os.environ), args.session_id, args.target)
+        if remote is not None:
+            options = SendOptions(args.dirty, args.copy, args.clone, args.transport)
+            result = send(config_dir(os.environ), args.session_id, remote, options)
+            print(report_sent(result, remote))
+            return 0
+        if args.dirty or args.copy or args.clone or args.transport:
+            parser.error("--dirty, --copy, --clone and --transport need a HOST:[DIR] target")
+        plan = plan_move(config_dir(os.environ), args.session_id, Path(args.target))
         execute(plan)
     except MoveError as error:
         print(f"{PROG}: {error}", file=sys.stderr)

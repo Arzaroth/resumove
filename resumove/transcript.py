@@ -5,19 +5,34 @@
 from __future__ import annotations
 
 import json
+from collections.abc import Iterator
 from pathlib import Path
 
 
-def recorded_cwd(transcript: Path) -> str | None:
+def _entries(transcript: Path) -> Iterator[dict]:
     with transcript.open("rb") as lines:
         for line in lines:
             try:
                 entry = json.loads(line)
             except ValueError:
                 continue
-            if isinstance(entry, dict) and isinstance(entry.get("cwd"), str):
-                return entry["cwd"]
+            if isinstance(entry, dict):
+                yield entry
+
+
+def recorded_cwd(transcript: Path) -> str | None:
+    for entry in _entries(transcript):
+        if isinstance(entry.get("cwd"), str):
+            return entry["cwd"]
     return None
+
+
+def recorded_branch(transcript: Path) -> str | None:
+    branch = None
+    for entry in _entries(transcript):
+        if isinstance(entry.get("gitBranch"), str) and entry["gitBranch"]:
+            branch = entry["gitBranch"]
+    return branch
 
 
 def relocate(

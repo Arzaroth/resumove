@@ -28,3 +28,14 @@ if [ -e "$SPOOL/CORRUPT" ]; then echo corrupt > "$dest"; else cp "$SPOOL/$1" "$d
 PEER = (
     '#!/bin/sh\nmode=$1; shift\n[ "$mode" = send ] && exec "$0-send" "$@"\nexec "$0-receive" "$@"\n'
 )
+WT = """#!/bin/sh
+root=$2; shift 3
+create=""; base=""
+while [ $# -gt 0 ]; do
+  case $1 in --create) create=1;; --base) base=$2; shift;; --no-cd|--yes) ;; *) branch=$1;; esac
+  shift
+done
+path="$(dirname "$root")/$(basename "$root").worktrees/$branch"
+if [ -n "$create" ]; then git -C "$root" worktree add -q -b "$branch" "$path" "$base"
+else git -C "$root" worktree add -q "$path" "$branch"; fi
+"""

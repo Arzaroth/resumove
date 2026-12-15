@@ -10,7 +10,7 @@ from pathlib import Path
 
 import pytest
 
-from tests.fakes import PEER, RECEIVE, SEND, SSH
+from tests.fakes import PEER, RECEIVE, SEND, SSH, WT
 
 SESSION_ID = "11111111-2222-3333-4444-555555555555"
 OLD_CWD = "/old/place"
@@ -79,6 +79,7 @@ def tools(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
     spool = tmp_path / "spool"
     spool.mkdir()
     (bin_dir / "ssh").write_text(SSH)
+    (bin_dir / "wt").write_text(WT)
     for name in ("wyrm", "wormhole"):
         (bin_dir / name).write_text(PEER)
         (bin_dir / f"{name}-send").write_text(SEND)

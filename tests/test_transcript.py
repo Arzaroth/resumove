@@ -6,7 +6,7 @@ from __future__ import annotations
 
 from pathlib import Path
 
-from resumove.transcript import recorded_cwd, relocate
+from resumove.transcript import recorded_branch, recorded_cwd, relocate
 
 OLD = Path("/p/-a/id")
 NEW = Path("/p/-b/id")
@@ -52,3 +52,13 @@ def test_relocate_leaves_other_cwd_mentions() -> None:
 def test_relocate_without_cwd_keeps_it() -> None:
     data = b'{"cwd":"/a","p":"/p/-a/id/x"}'
     assert relocate(data, OLD, NEW, None, Path("/z")) == b'{"cwd":"/a","p":"/p/-b/id/x"}'
+
+
+def test_recorded_branch(tmp_path: Path) -> None:
+    transcript = tmp_path / "t.jsonl"
+    transcript.write_text(
+        '{"gitBranch":"main"}\nnot json\n[1]\n{"gitBranch":""}\n{"gitBranch":"topic"}\n{}\n'
+    )
+    assert recorded_branch(transcript) == "topic"
+    transcript.write_text("{}\n")
+    assert recorded_branch(transcript) is None

@@ -18,6 +18,7 @@ from resumove import archive, checkout, gitstate, receiver
 from resumove.archive import Manifest
 from resumove.errors import MoveError
 from resumove.paths import project_name
+from tests.fakes import WT
 from tests.gitrepo import commit, git, isolated_git, origin_and_clone  # noqa: F401
 
 pytestmark = pytest.mark.usefixtures("isolated_git")
@@ -27,19 +28,6 @@ SID = "33333333-3333-4333-8333-333333333333"
 
 def no_wt(name: str) -> str | None:
     return None
-
-
-WT = """#!/bin/sh
-root=$2; shift 3
-create=""; base=""
-while [ $# -gt 0 ]; do
-  case $1 in --create) create=1;; --base) base=$2; shift;; --no-cd|--yes) ;; *) branch=$1;; esac
-  shift
-done
-path="$(dirname "$root")/$(basename "$root").worktrees/$branch"
-if [ -n "$create" ]; then git -C "$root" worktree add -q -b "$branch" "$path" "$base"
-else git -C "$root" worktree add -q "$path" "$branch"; fi
-"""
 
 
 class Setup:
