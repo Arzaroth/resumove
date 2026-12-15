@@ -14,6 +14,7 @@ exec sh -c "$last"
 """
 SEND = """#!/bin/sh
 [ -n "$FAIL_SEND_CODE" ] && { echo "no code for you"; exit 4; }
+[ -n "$SEND_STALLS" ] && { sleep 30; exit 0; }
 for last; do :; done
 cp "$last" "$SPOOL/7-fake-code"
 echo "Wormhole code is: 7-fake-code"

@@ -100,3 +100,17 @@ def test_names_and_another_direct_transport(shell, archive_file, tmp_path):
     assert transport.names("channel")[-1] == "channel"
     result, _ = send(shell, archive_file, tmp_path, which=lambda name: None, direct="channel")
     assert result.used == "channel"
+
+
+def test_a_sender_that_never_prints_a_code(shell, archive_file, tmp_path, monkeypatch):
+    monkeypatch.setattr(transport, "CODE_TIMEOUT", 0.3)
+    monkeypatch.setenv("SEND_STALLS", "1")
+    with pytest.raises(MoveError, match="wyrm send printed no code within 0.3s"):
+        send(shell, archive_file, tmp_path, requested="wyrm")
+
+
+def test_a_sender_that_does_not_exit_after_the_transfer(shell, archive_file, tmp_path, monkeypatch):
+    monkeypatch.setattr(transport, "FINISH_TIMEOUT", 0.3)
+    monkeypatch.setenv("SEND_WAITS", "1")
+    with pytest.raises(MoveError, match="wyrm send did not finish after the transfer"):
+        send(shell, archive_file, tmp_path, requested="wyrm")
