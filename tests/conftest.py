@@ -5,9 +5,12 @@
 from __future__ import annotations
 
 import json
+import os
 from pathlib import Path
 
 import pytest
+
+from tests.fakes import PEER, RECEIVE, SEND, SSH
 
 SESSION_ID = "11111111-2222-3333-4444-555555555555"
 OLD_CWD = "/old/place"
@@ -67,3 +70,21 @@ def fake_process(proc_root: Path, pid: int, start: int) -> None:
     process = proc_root / str(pid)
     process.mkdir()
     (process / "stat").write_text(f"{pid} (claude (x)) {' '.join(fields)}\n")
+
+
+@pytest.fixture
+def tools(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
+    bin_dir = tmp_path / "bin"
+    bin_dir.mkdir()
+    spool = tmp_path / "spool"
+    spool.mkdir()
+    (bin_dir / "ssh").write_text(SSH)
+    for name in ("wyrm", "wormhole"):
+        (bin_dir / name).write_text(PEER)
+        (bin_dir / f"{name}-send").write_text(SEND)
+        (bin_dir / f"{name}-receive").write_text(RECEIVE)
+    for path in bin_dir.iterdir():
+        path.chmod(0o755)
+    monkeypatch.setenv("SPOOL", str(spool))
+    monkeypatch.setenv("PATH", f"{bin_dir}:{os.environ['PATH']}")
+    return bin_dir
