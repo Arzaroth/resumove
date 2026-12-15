@@ -7,6 +7,23 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+
+- `resumove <session-id> HOST:[DIR]` moves a conversation to another machine
+  over ssh. DIR defaults to the path the session ran in. A session that ran in
+  git lands in a checkout of the same repository there, on the branch it last
+  ran on: in the main checkout (fast-forwarded when it is behind), in the
+  worktree already on that branch, or in a new worktree (through `wt` when it is
+  installed). `--dirty` carries unpushed commits and uncommitted changes, which
+  are refused otherwise; `--clone` clones a missing checkout from origin;
+  `--copy` keeps the local copy; `--transport` forces wyrm, wormhole or ssh
+  instead of the fastest both sides have.
+- `resumove receive ARCHIVE [--root DIR] [--clone]`, the half that runs on the
+  receiving machine. resumove 0.2.0 or later must be on ssh's PATH there.
+- The session archive, git state, checkout and transport code is now a library
+  t3cc builds on (`resumove.archive`, `gitstate`, `checkout`, `receiver`,
+  `shell`, `transport`, `sender`).
+
 ## [0.1.1] - 2026-11-10
 
 ### Changed

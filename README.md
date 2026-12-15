@@ -17,7 +17,37 @@ resumove <session-id> <target-dir>
 cd <target-dir> && claude --resume <session-id>
 ```
 
-It refuses to move a conversation that is still open in a running `claude`
+### To another machine
+
+```bash
+resumove <session-id> <host>:[<dir>]
+ssh -t <host> 'cd <dir> && claude --resume <session-id>'
+```
+
+A target with a colon before any slash is a host, as with scp; `./a:b` stays
+local. `<dir>` defaults to the path the session ran in, which is right when both
+machines share a home layout. resumove 0.2.0 or later must be installed there,
+on the PATH ssh commands get.
+
+The session is packed with its companion directory into an archive, carried by
+wyrm or wormhole when both machines have one, else through ssh, checked against
+its sha256, and unpacked there by `resumove receive`. The local copy is removed
+once the far side reports success.
+
+A session that ran in git lands in a checkout of the same repository, on the
+branch it last ran on: the main checkout when it is on that branch (fast-forwarded
+if it is behind), the worktree already on it when that one is at the session's
+commit, else a new worktree, made with `wt` when it is installed and under
+`<repo>.worktrees/<branch>` otherwise. Nothing is applied over local changes.
+
+| Flag | Effect |
+| --- | --- |
+| `--dirty` | carry unpushed commits and uncommitted changes (refused otherwise) |
+| `--clone` | clone the checkout from origin when `<dir>` is missing there |
+| `--copy` | keep the conversation here too |
+| `--transport wyrm\|wormhole\|ssh` | force a transport |
+
+Locally, it refuses to move a conversation that is still open in a running `claude`
 (read from `~/.claude/sessions/`), to overwrite anything at the destination, or to
 encode a target path longer than 200 characters. `CLAUDE_CONFIG_DIR` is honoured.
 
