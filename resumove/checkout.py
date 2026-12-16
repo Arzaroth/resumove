@@ -126,18 +126,30 @@ def checkout(root: str, state: GitState, bundle: Path | None, which: Which) -> t
     return _create_worktree(root, state.branch, state.head, which), True
 
 
+def _untracked_members(target: str, archive: Path) -> list[tarfile.TarInfo]:
+    with tarfile.open(archive) as tar:
+        members = tar.getmembers()
+    clashes = [member.name for member in members if Path(target, member.name).exists()]
+    if clashes:
+        raise MoveError(f"untracked files already exist in {target}: {', '.join(clashes)}")
+    try:
+        return [tarfile.data_filter(member, target) for member in members]
+    except tarfile.FilterError as error:
+        raise MoveError(f"refusing the session's untracked files: {error}") from None
+
+
 def apply_payload(target: str, payload: Path, names: Collection[str]) -> None:
     if ("diff" in names or "untracked" in names) and git(target, "status", "--porcelain").strip():
         raise MoveError(
             f"{target} has local changes: the session's uncommitted work would mix with them"
         )
+    if "untracked" in names:
+        _untracked_members(target, payload / "untracked")
     if "diff" in names:
+        git(target, "apply", "--check", "--binary", str(payload / "diff"))
         git(target, "apply", "--binary", str(payload / "diff"))
     if "untracked" in names:
         with tarfile.open(payload / "untracked") as tar:
-            clashes = [name for name in tar.getnames() if Path(target, name).exists()]
-            if clashes:
-                raise MoveError(f"untracked files already exist in {target}: {', '.join(clashes)}")
             tar.extractall(target, filter="data")
 
 

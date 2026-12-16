@@ -347,3 +347,33 @@ def test_receive_a_session_without_a_companion_folder(setup: Setup) -> None:
     path.write_bytes(archive.build(transcript, manifest, {}))
     placed = Path(setup.receive(path, root=setup.remote).transcript)
     assert placed.exists() and not placed.with_suffix("").exists()
+
+
+def untracked_payload(tmp_path: Path, info: tarfile.TarInfo, data: bytes = b"") -> Path:
+    buffer = io.BytesIO()
+    with tarfile.open(fileobj=buffer, mode="w") as tar:
+        tar.addfile(info, io.BytesIO(data))
+    payload = tmp_path / "payload"
+    payload.mkdir(exist_ok=True)
+    (payload / "untracked").write_bytes(buffer.getvalue())
+    (payload / "diff").write_text("--- a/README\n+++ b/README\n@@ -1 +1 @@\n-hello\n+changed\n")
+    return payload
+
+
+def test_apply_payload_checks_untracked_files_before_the_diff(setup: Setup, tmp_path: Path) -> None:
+    info = tarfile.TarInfo("README")
+    info.size = 1
+    payload = untracked_payload(tmp_path, info, b"x")
+    with pytest.raises(MoveError, match="untracked files already exist"):
+        checkout.apply_payload(str(setup.remote), payload, ["diff", "untracked"])
+    assert (setup.remote / "README").read_text() == "hello"
+
+
+def test_apply_payload_refuses_links_out_of_the_checkout(setup: Setup, tmp_path: Path) -> None:
+    info = tarfile.TarInfo("escape")
+    info.type = tarfile.SYMTYPE
+    info.linkname = "/etc/passwd"
+    payload = untracked_payload(tmp_path, info)
+    with pytest.raises(MoveError, match="refusing the session's untracked files"):
+        checkout.apply_payload(str(setup.remote), payload, ["diff", "untracked"])
+    assert (setup.remote / "README").read_text() == "hello"
