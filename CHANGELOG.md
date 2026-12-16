@@ -7,6 +7,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.2.0] - 2026-12-16
+
 ### Added
 
 - `resumove <session-id> HOST:[DIR]` moves a conversation to another machine
@@ -23,6 +25,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - The session archive, git state, checkout and transport code is now a library
   t3cc builds on (`resumove.archive`, `gitstate`, `checkout`, `receiver`,
   `shell`, `transport`, `sender`).
+
+### Changed
+
+- Python 3.11.4 or later is required.
 
 ## [0.1.1] - 2026-11-10
 
@@ -45,6 +51,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   move that fails partway leaves both projects as they were.
 - `CLAUDE_CONFIG_DIR` is honoured.
 
-[Unreleased]: https://github.com/Arzaroth/resumove/compare/v0.1.1...HEAD
+[Unreleased]: https://github.com/Arzaroth/resumove/compare/v0.2.0...HEAD
+[0.2.0]: https://github.com/Arzaroth/resumove/compare/v0.1.1...v0.2.0
 [0.1.1]: https://github.com/Arzaroth/resumove/compare/v0.1.0...v0.1.1
 [0.1.0]: https://github.com/Arzaroth/resumove/releases/tag/v0.1.0

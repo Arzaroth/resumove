@@ -10,7 +10,7 @@ from pathlib import Path
 
 import pytest
 
-from resumove import sender
+from resumove import __version__, sender
 from resumove.cli import main, report_sent
 from resumove.errors import MoveError
 from resumove.paths import project_name
@@ -253,3 +253,7 @@ def test_send_reports_an_unreachable_host(box: Box) -> None:
     (box.tmp / "spool" / "SSH_DOWN").touch()
     with pytest.raises(MoveError, match="cannot reach the host: ssh: connect to host"):
         box.send(Remote("box"))
+
+
+def test_this_version_can_receive_from_itself() -> None:
+    assert tuple(int(part) for part in __version__.split(".")) >= sender.RECEIVES_SINCE
