@@ -47,10 +47,17 @@ def place(manifest: Manifest, staging: Path, cwd: Path, projects: Path) -> Path:
         manifest.source_cwd,
         cwd,
     )
+    if destination.artifacts.exists():
+        raise MoveError(f"{destination.artifacts} is already here")
     destination.project_dir.mkdir(parents=True, exist_ok=True)
-    if (staging / archive.ARTIFACTS).is_dir():
-        shutil.copytree(staging / archive.ARTIFACTS, destination.artifacts)
-    destination.transcript.write_bytes(data)
+    try:
+        if (staging / archive.ARTIFACTS).is_dir():
+            shutil.copytree(staging / archive.ARTIFACTS, destination.artifacts)
+        destination.transcript.write_bytes(data)
+    except BaseException:
+        shutil.rmtree(destination.artifacts, ignore_errors=True)
+        destination.transcript.unlink(missing_ok=True)
+        raise
     return destination.transcript
 
 
@@ -61,6 +68,11 @@ def checkout_root(base: Path, state: GitState) -> str:
     wanted = set(state.remotes) | ({normalize_origin(state.origin)} if state.origin else set())
     if wanted and not wanted & set(here.remotes):
         raise MoveError(f"{base} is not a checkout of {', '.join(sorted(wanted))}")
+    if not wanted and base.resolve() != Path(here.top).resolve():
+        raise MoveError(
+            f"{base} is inside the checkout {here.top}, and the session's repository has no "
+            "remote to tell whether it is the same one: give the checkout's own path"
+        )
     return here.root
 
 

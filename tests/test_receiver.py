@@ -377,3 +377,30 @@ def test_apply_payload_refuses_links_out_of_the_checkout(setup: Setup, tmp_path:
     with pytest.raises(MoveError, match="refusing the session's untracked files"):
         checkout.apply_payload(str(setup.remote), payload, ["diff", "untracked"])
     assert (setup.remote / "README").read_text() == "hello"
+
+
+def test_receive_without_remotes_needs_the_checkout_itself(setup: Setup) -> None:
+    git(setup.local, "remote", "remove", "origin")
+    git(setup.remote, "remote", "remove", "origin")
+    (setup.remote / "sub").mkdir()
+    with pytest.raises(MoveError, match="has no remote to tell whether it is the same one"):
+        setup.receive(setup.archive(setup.local), root=setup.remote / "sub")
+
+
+def test_receive_refuses_a_leftover_companion_folder(setup: Setup) -> None:
+    leftover = setup.placed(setup.remote).with_suffix("")
+    leftover.mkdir(parents=True)
+    with pytest.raises(MoveError, match="is already here"):
+        setup.receive(setup.archive(setup.local), root=setup.remote)
+
+
+def test_place_rolls_back_a_failed_write(setup: Setup, monkeypatch) -> None:
+    def full(self: Path, data: bytes) -> int:
+        raise OSError("disk full")
+
+    sent = setup.archive(setup.local)
+    monkeypatch.setattr(Path, "write_bytes", full)
+    with pytest.raises(OSError, match="disk full"):
+        setup.receive(sent, root=setup.remote)
+    monkeypatch.undo()
+    assert not setup.placed(setup.remote).with_suffix("").exists()
