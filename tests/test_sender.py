@@ -246,3 +246,10 @@ def test_report_sent_details(box: Box) -> None:
     assert text.startswith(f"copied {SESSION_ID}")
     assert "  to   box:/there (new worktree, cloned)" in text
     assert "note: wyrm: broke; trying the next transport" in text
+
+
+def test_send_reports_an_unreachable_host(box: Box) -> None:
+    box.session(box.tmp)
+    (box.tmp / "spool" / "SSH_DOWN").touch()
+    with pytest.raises(MoveError, match="cannot reach the host: ssh: connect to host"):
+        box.send(Remote("box"))

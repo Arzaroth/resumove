@@ -8,7 +8,7 @@ SSH = """#!/bin/sh
 if [ -e "$SPOOL/SSH_DOWN" ]; then
   echo "ssh: connect to host $1 port 22: Connection refused" >&2; exit 255
 fi
-[ -n "$SSH_SLEEPS" ] && sleep 5
+[ -n "$SSH_SLEEPS" ] && sleep 1
 for last; do :; done
 exec sh -c "$last"
 """

@@ -50,3 +50,14 @@ def test_timeout(monkeypatch: pytest.MonkeyPatch) -> None:
 def test_refuses_option_like_hosts(host: str) -> None:
     with pytest.raises(MoveError, match="not a host"):
         SshShell(host)
+
+
+def test_upload_has_no_time_limit(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
+    monkeypatch.setenv("SSH_SLEEPS", "1")
+    shell = SshShell("box", timeout=0.2)
+    shell.upload(b"slow", str(tmp_path / "it"))
+    assert (tmp_path / "it").read_bytes() == b"slow"
+
+
+def test_remote_commands_do_not_read_the_terminal() -> None:
+    assert SshShell("box").check("cat; echo done") == "done\n"

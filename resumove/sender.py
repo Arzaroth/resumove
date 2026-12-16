@@ -24,6 +24,7 @@ from .shell import Progress, Shell, SshShell
 from .store import Session, find_session
 from .transcript import recorded_branch, recorded_cwd
 
+SSH_FAILED = 255
 INCOMING = "$HOME/.cache/resumove/incoming"
 RECEIVES_SINCE = (0, 2, 0)
 VERSION = re.compile(r"resumove (\d+)\.(\d+)\.(\d+)")
@@ -100,6 +101,8 @@ def prepare(
 
 def remote_version(shell: Shell) -> tuple[int, ...] | None:
     result = shell.run("resumove --version")
+    if result.code == SSH_FAILED:
+        raise MoveError(f"cannot reach the host: {result.output.strip()}")
     match = VERSION.search(result.output) if result.ok else None
     return tuple(int(part) for part in match.groups()) if match else None
 

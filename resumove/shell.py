@@ -49,15 +49,16 @@ class SshShell:
             return subprocess.run(
                 ["ssh", self.host, command],
                 input=data,
+                stdin=subprocess.DEVNULL if data is None else None,
                 capture_output=True,
-                timeout=self.timeout if timeout is None else timeout,
+                timeout=timeout,
                 check=False,
             )
         except subprocess.TimeoutExpired:
             raise MoveError(f"{self.host}: remote command timed out: {command}") from None
 
     def run(self, command: str, timeout: float | None = None) -> Result:
-        proc = self._ssh(command, timeout)
+        proc = self._ssh(command, self.timeout if timeout is None else timeout)
         return Result((proc.stdout + proc.stderr).decode(errors="replace"), proc.returncode)
 
     def check(self, command: str, timeout: float | None = None) -> str:
