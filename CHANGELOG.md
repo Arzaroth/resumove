@@ -7,6 +7,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.3.0] - 2026-12-22
+
 ### Added
 
 - Codex conversations, moved to another folder or machine like Claude Code's,
@@ -57,7 +59,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   move that fails partway leaves both projects as they were.
 - `CLAUDE_CONFIG_DIR` is honoured.
 
-[Unreleased]: https://github.com/Arzaroth/resumove/compare/v0.2.0...HEAD
+[Unreleased]: https://github.com/Arzaroth/resumove/compare/v0.3.0...HEAD
+[0.3.0]: https://github.com/Arzaroth/resumove/compare/v0.2.0...v0.3.0
 [0.2.0]: https://github.com/Arzaroth/resumove/compare/v0.1.1...v0.2.0
 [0.1.1]: https://github.com/Arzaroth/resumove/compare/v0.1.0...v0.1.1
 [0.1.0]: https://github.com/Arzaroth/resumove/releases/tag/v0.1.0
