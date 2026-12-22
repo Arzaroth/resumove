@@ -8,6 +8,7 @@ import hashlib
 import io
 import json
 import tarfile
+from collections.abc import Mapping
 from dataclasses import asdict, dataclass, field
 from pathlib import Path
 
@@ -30,9 +31,13 @@ class Manifest:
     payload: list[str] = field(default_factory=list)
     extra: dict = field(default_factory=dict)
     format: int = FORMAT
+    codex: dict | None = None
 
     def to_json(self) -> str:
-        return json.dumps(asdict(self), indent=1)
+        data = asdict(self)
+        if self.codex is None:
+            del data["codex"]
+        return json.dumps(data, indent=1)
 
     @classmethod
     def from_json(cls, text: str) -> Manifest:
@@ -57,7 +62,12 @@ def _add(tar: tarfile.TarFile, name: str, data: bytes) -> None:
     tar.addfile(info, io.BytesIO(data))
 
 
-def build(transcript: Path, manifest: Manifest, payload: dict[str, bytes]) -> bytes:
+def build(
+    transcript: Path,
+    manifest: Manifest,
+    payload: dict[str, bytes],
+    companions: Mapping[str, Path] | None = None,
+) -> bytes:
     buffer = io.BytesIO()
     with tarfile.open(fileobj=buffer, mode="w:xz") as tar:
         _add(tar, MANIFEST, manifest.to_json().encode())
@@ -65,6 +75,8 @@ def build(transcript: Path, manifest: Manifest, payload: dict[str, bytes]) -> by
         artifacts = transcript.with_suffix("")
         if artifacts.is_dir():
             tar.add(artifacts, arcname=ARTIFACTS)
+        for name, companion in (companions or {}).items():
+            _add(tar, f"{ARTIFACTS}/{name}", companion.read_bytes())
         for name, data in payload.items():
             _add(tar, f"{PAYLOAD}/{name}", data)
     return buffer.getvalue()

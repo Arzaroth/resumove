@@ -14,12 +14,15 @@ from pathlib import Path
 
 import pytest
 
-from resumove import archive, checkout, gitstate, receiver
+from resumove import archive, checkout, codex, gitstate, receiver, sender
 from resumove.archive import Manifest
 from resumove.errors import MoveError
 from resumove.paths import project_name
+from resumove.receiver import receive
 from tests.fakes import WT
 from tests.gitrepo import commit, git, isolated_git, origin_and_clone  # noqa: F401
+
+from .codexhome import AGENT_ID, CODEX_ID, CodexHome, rollout
 
 pytestmark = pytest.mark.usefixtures("isolated_git")
 
@@ -404,3 +407,71 @@ def test_place_rolls_back_a_failed_write(setup: Setup, monkeypatch) -> None:
         setup.receive(sent, root=setup.remote)
     monkeypatch.undo()
     assert not setup.placed(setup.remote).with_suffix("").exists()
+
+
+@pytest.fixture
+def codex_archive(tmp_path: Path) -> tuple[Path, CodexHome]:
+    source = CodexHome(tmp_path / "source")
+    cwd = tmp_path / "work"
+    cwd.mkdir()
+    source.family(cwd)
+    codex.add_thread_name(source.path, CODEX_ID, "My thread")
+    session = codex.find_session(source.path, CODEX_ID)
+    assert session is not None
+    path = tmp_path / "codex.tar.xz"
+    path.write_bytes(sender.prepare_codex(session).data)
+    return path, CodexHome(tmp_path / "destination")
+
+
+def test_receive_codex(codex_archive: tuple[Path, CodexHome], config: Path, target: Path) -> None:
+    path, home = codex_archive
+    received = receive(path, config, target, codex_home=home.path)
+    assert received.transcript == str(home.file(CODEX_ID))
+    assert codex.recorded_cwd(home.file(AGENT_ID)) == received.cwd == str(target)
+    assert codex.thread_name(home.path, CODEX_ID) == "My thread"
+
+
+def test_place_codex_without_a_name(
+    codex_archive: tuple[Path, CodexHome], tmp_path: Path, target: Path
+) -> None:
+    path, home = codex_archive
+    staging = tmp_path / "staging"
+    manifest = archive.extract(path, staging)
+    assert manifest.codex is not None
+    manifest.codex["name"] = None
+    receiver.place_codex(manifest, staging, target, home.path)
+    assert not (home.path / "session_index.jsonl").exists()
+
+
+def test_receive_codex_refusals(codex_archive: tuple[Path, CodexHome], config: Path) -> None:
+    path, home = codex_archive
+    with pytest.raises(MoveError, match="no codex home"):
+        receive(path, config)
+    home.session("/x", AGENT_ID)
+    with pytest.raises(MoveError, match=f"session {AGENT_ID} is already here"):
+        receive(path, config, codex_home=home.path)
+
+
+def test_receive_codex_cleans_up_after_a_failure(
+    codex_archive: tuple[Path, CodexHome], config: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    path, home = codex_archive
+    home.file(AGENT_ID).parent.mkdir(parents=True)
+    write = Path.write_bytes
+
+    def fail(self: Path, data: bytes) -> int:
+        write(self, data[:9])
+        if AGENT_ID in self.name:
+            raise OSError("disk full")
+        return len(data)
+
+    monkeypatch.setattr(Path, "write_bytes", fail)
+    with pytest.raises(OSError, match="disk full"):
+        receive(path, config, codex_home=home.path)
+    assert list(home.file(AGENT_ID).parent.iterdir()) == []
+
+
+def test_codex_archive_must_hold_its_own_rollout(tmp_path: Path) -> None:
+    manifest = Manifest(CODEX_ID, "/x", "", "0", codex={"rollout": rollout(AGENT_ID)})
+    with pytest.raises(MoveError, match="the archive's rollout is not session"):
+        receiver.codex_session(tmp_path, manifest)

@@ -14,8 +14,9 @@ from collections.abc import Callable
 from dataclasses import dataclass, field
 from pathlib import Path
 
-from . import archive, gitstate, transport
+from . import archive, codex, gitstate, transport
 from .archive import Manifest
+from .codex import CodexSession
 from .errors import MoveError
 from .gitstate import GitState
 from .receiver import Received
@@ -27,6 +28,7 @@ from .transcript import recorded_branch, recorded_cwd
 SSH_FAILED = 255
 INCOMING = "$HOME/.cache/resumove/incoming"
 RECEIVES_SINCE = (0, 2, 0)
+RECEIVES_CODEX_SINCE = (0, 3, 0)
 VERSION = re.compile(r"resumove (\d+)\.(\d+)\.(\d+)")
 
 
@@ -56,7 +58,7 @@ class SendOptions:
 
 @dataclass(frozen=True)
 class Prepared:
-    session: Session
+    session: Session | CodexSession
     state: GitState | None
     manifest: Manifest
     data: bytes
@@ -80,6 +82,27 @@ def git_state(cwd: str, branch: str | None, dirty: bool) -> GitState | None:
             "push them, or send with --dirty to carry them"
         )
     return state
+
+
+def prepare_codex(session: CodexSession, dirty: bool = False) -> Prepared:
+    codex.refuse_open(session)
+    cwd = codex.recorded_cwd(session.transcript)
+    if cwd is None:
+        raise MoveError(f"session {session.id} records no working directory")
+    state = git_state(cwd, None, dirty)
+    payload = gitstate.payload(state) if state and dirty else {}
+    manifest = Manifest(
+        session_id=session.id,
+        source_cwd=cwd,
+        source_artifacts="",
+        transcript_sha256=archive.sha256(session.transcript.read_bytes()),
+        git=state.as_dict() if state else None,
+        payload=sorted(payload),
+        codex=session.describe(),
+    )
+    companions = {agent: session.sessions / agent for agent in session.agents}
+    data = archive.build(session.transcript, manifest, payload, companions)
+    return Prepared(session, state, manifest, data)
 
 
 def prepare(
@@ -144,9 +167,10 @@ def deliver(
     version = remote_version(shell)
     if version is None:
         raise MoveError(f"{remote.host}: resumove is not installed there, or not on ssh's PATH")
-    if version < RECEIVES_SINCE:
+    since = RECEIVES_CODEX_SINCE if prepared.manifest.codex else RECEIVES_SINCE
+    if version < since:
         found = ".".join(map(str, version))
-        wanted = ".".join(map(str, RECEIVES_SINCE))
+        wanted = ".".join(map(str, since))
         raise MoveError(f"{remote.host}: resumove {found} cannot receive, upgrade it to {wanted}")
     incoming = shell.check(f'mkdir -p "{INCOMING}" && cd "{INCOMING}" && pwd').strip()
     dest = f"{incoming}/{prepared.manifest.session_id}.tar.xz"
@@ -188,8 +212,13 @@ def send(
     which: transport.Which = shutil.which,
     proc_root: Path = PROC_ROOT,
     progress: Progress | None = None,
+    codex_home: Path | None = None,
 ) -> SendResult:
-    prepared = prepare(config, session_id, options.dirty, proc_root)
+    session = codex.find_session(codex_home, session_id) if codex_home else None
+    if session:
+        prepared = prepare_codex(session, options.dirty)
+    else:
+        prepared = prepare(config, session_id, options.dirty, proc_root)
     received, sent = deliver(prepared, remote, connect(remote.host), options, which, progress)
     removed = finish(prepared, options.copy)
     return SendResult(prepared, received, sent.used, removed, sent.warnings)

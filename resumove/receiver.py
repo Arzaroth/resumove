@@ -10,9 +10,10 @@ import tempfile
 from dataclasses import asdict, dataclass
 from pathlib import Path
 
-from . import archive, checkout
+from . import archive, checkout, codex
 from .archive import Manifest
 from .checkout import Which
+from .codex import CodexSession
 from .errors import MoveError
 from .gitstate import GitState, inspect, normalize_origin
 from .paths import project_name
@@ -61,6 +62,46 @@ def place(manifest: Manifest, staging: Path, cwd: Path, projects: Path) -> Path:
     return destination.transcript
 
 
+def refuse_existing_codex(home: Path, manifest: Manifest) -> None:
+    for session_id in codex_session(home, manifest).ids:
+        if found := codex.existing(home, session_id):
+            raise MoveError(f"session {session_id} is already here: {found}")
+
+
+def codex_session(home: Path, manifest: Manifest) -> CodexSession:
+    described = manifest.codex or {}
+    session = CodexSession(
+        manifest.session_id, home, described.get("rollout", ""), described.get("agents", [])
+    )
+    if session.ids[0] != session.id:
+        raise MoveError(f"the archive's rollout is not session {session.id}'s: {session.rollout}")
+    return session
+
+
+def place_codex(manifest: Manifest, staging: Path, cwd: Path, home: Path) -> Path:
+    refuse_existing_codex(home, manifest)
+    session = codex_session(home, manifest)
+    codex.forget_history(home, session.ids)
+    codex.forget_threads(home, session.ids)
+    sources = {session.rollout: staging / archive.TRANSCRIPT}
+    sources |= {agent: staging / archive.ARTIFACTS / agent for agent in session.agents}
+    written = []
+    try:
+        for rollout, source in sources.items():
+            destination = session.sessions / rollout
+            data = codex.relocate(source.read_bytes(), manifest.source_cwd, cwd)
+            destination.parent.mkdir(parents=True, exist_ok=True)
+            written.append(destination)
+            destination.write_bytes(data)
+    except BaseException:
+        for destination in written:
+            destination.unlink(missing_ok=True)
+        raise
+    if name := (manifest.codex or {}).get("name"):
+        codex.add_thread_name(home, session.id, name)
+    return session.transcript
+
+
 def checkout_root(base: Path, state: GitState) -> str:
     here = inspect(str(base))
     if here is None:
@@ -82,12 +123,18 @@ def receive(
     root: Path | None = None,
     clone: bool = False,
     which: Which = shutil.which,
+    codex_home: Path | None = None,
 ) -> Received:
     projects = config / "projects"
     staging = Path(tempfile.mkdtemp(prefix="resumove-receive-"))
     try:
         manifest = archive.extract(archive_path, staging)
-        refuse_existing(projects, manifest.session_id)
+        if manifest.codex is None:
+            refuse_existing(projects, manifest.session_id)
+        elif codex_home is None:
+            raise MoveError("no codex home to receive a codex session in")
+        else:
+            refuse_existing_codex(codex_home, manifest)
         state = GitState.from_dict(manifest.git) if manifest.git else None
         cloned = created = False
         if state is None:
@@ -106,7 +153,10 @@ def receive(
                 checkout_root(base, state), state, payload, manifest.payload, which
             )
         cwd = cwd.resolve()
-        placed = place(manifest, staging, cwd, projects)
+        if codex_home and manifest.codex:
+            placed = place_codex(manifest, staging, cwd, codex_home)
+        else:
+            placed = place(manifest, staging, cwd, projects)
         return Received(str(cwd), str(placed), created, cloned)
     finally:
         shutil.rmtree(staging, ignore_errors=True)

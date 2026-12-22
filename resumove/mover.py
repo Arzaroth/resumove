@@ -11,6 +11,8 @@ import tempfile
 from dataclasses import dataclass
 from pathlib import Path
 
+from . import codex
+from .codex import CodexSession
 from .errors import MoveError
 from .paths import project_name
 from .registry import PROC_ROOT, session_is_live
@@ -67,6 +69,35 @@ def execute(plan: MovePlan) -> None:
 
     with contextlib.suppress(OSError):
         source.project_dir.rmdir()
+
+
+@dataclass(frozen=True)
+class CodexMovePlan:
+    source: CodexSession
+    target: Path
+    old_cwd: str
+
+
+def plan_codex_move(session: CodexSession, target: Path) -> CodexMovePlan:
+    if not target.is_dir():
+        raise MoveError(f"target is not a directory: {target}")
+    target = target.resolve()
+    old_cwd = codex.recorded_cwd(session.transcript)
+    if old_cwd is None:
+        raise MoveError(f"session {session.id} records no working directory")
+    if old_cwd == str(target):
+        raise MoveError(f"session already belongs to {target}")
+    codex.refuse_open(session)
+    return CodexMovePlan(session, target, old_cwd)
+
+
+def execute_codex(plan: CodexMovePlan) -> None:
+    session = plan.source
+    codex.forget_history(session.home, session.ids)
+    for rollout in reversed(session.rollouts):
+        path = session.sessions / rollout
+        write_like(path, codex.relocate(path.read_bytes(), plan.old_cwd, plan.target), path)
+    codex.set_thread_cwd(session, plan.old_cwd, plan.target)
 
 
 def write_like(path: Path, data: bytes, template: Path) -> None:

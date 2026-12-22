@@ -10,7 +10,7 @@ from pathlib import Path
 
 import pytest
 
-from resumove import __version__, sender
+from resumove import __version__, codex, sender
 from resumove.cli import main, report_sent
 from resumove.errors import MoveError
 from resumove.paths import project_name
@@ -19,6 +19,7 @@ from resumove.sender import Remote, SendOptions
 from resumove.shell import SshShell
 from tests.gitrepo import commit, git, isolated_git, origin_and_clone  # noqa: F401
 
+from .codexhome import AGENT_ID, CODEX_ID, NESTED_ID, OTHER_ID, CodexHome
 from .conftest import SESSION_ID, fake_process, register
 
 pytestmark = pytest.mark.usefixtures("tools", "isolated_git")
@@ -39,10 +40,12 @@ class Box:
         monkeypatch.setattr(sender, "RECEIVES_SINCE", (0, 1, 0))
         monkeypatch.setenv("HOME", str(tmp_path / "home"))
         monkeypatch.setenv("CLAUDE_CONFIG_DIR", str(self.config))
+        monkeypatch.setattr(sender, "RECEIVES_CODEX_SINCE", (0, 1, 0))
 
     def install_resumove(self, script: str | None = None) -> None:
         tool = self.tools / "resumove"
-        here = f"CLAUDE_CONFIG_DIR={self.remote_config} exec {sys.executable} -m resumove"
+        homes = f"CLAUDE_CONFIG_DIR={self.remote_config} CODEX_HOME={self.tmp / 'codex-there'}"
+        here = f"{homes} exec {sys.executable} -m resumove"
         tool.write_text(script or f'#!/bin/sh\n{here} "$@"\n')
         tool.chmod(0o755)
 
@@ -257,3 +260,74 @@ def test_send_reports_an_unreachable_host(box: Box) -> None:
 
 def test_this_version_can_receive_from_itself() -> None:
     assert tuple(int(part) for part in __version__.split(".")) >= sender.RECEIVES_SINCE
+
+
+class CodexBox:
+    def __init__(self, box: Box) -> None:
+        self.box = box
+        self.here = CodexHome(box.tmp / "codex-here")
+        self.there = CodexHome(box.tmp / "codex-there")
+
+    def send(self, remote: Remote, options: SendOptions | None = None) -> sender.SendResult:
+        return sender.send(
+            self.box.config,
+            CODEX_ID,
+            remote,
+            options or SendOptions(),
+            proc_root=self.box.proc,
+            codex_home=self.here.path,
+        )
+
+
+@pytest.fixture
+def codex_box(box: Box) -> CodexBox:
+    return CodexBox(box)
+
+
+def test_send_moves_a_codex_session_with_its_subagents(codex_box: CodexBox) -> None:
+    here, there = codex_box.here, codex_box.there
+    plain, target = codex_box.box.tmp / "plain", codex_box.box.tmp / "target"
+    plain.mkdir()
+    target.mkdir()
+    here.family(plain)
+    codex.add_thread_name(here.path, CODEX_ID, "My thread")
+    there.rows("thread_history_1", f"INSERT INTO thread_turns VALUES ('{CODEX_ID}', 7)")
+    result = codex_box.send(Remote("box", str(target)))
+    assert result.removed and result.received.transcript == str(there.file(CODEX_ID))
+    assert here.threads() == [(OTHER_ID, str(plain))]
+    for session_id in (CODEX_ID, AGENT_ID, NESTED_ID):
+        assert not here.file(session_id).exists()
+        assert codex.recorded_cwd(there.file(session_id)) == str(target)
+    assert there.turns() == []
+    assert codex.thread_name(there.path, CODEX_ID) == "My thread"
+    assert f"codex resume {CODEX_ID}" in report_sent(result, Remote("box"))
+
+
+def test_send_carries_a_codex_checkouts_work(codex_box: CodexBox) -> None:
+    origin, local = origin_and_clone(codex_box.box.tmp / "local")
+    other = codex_box.box.tmp / "other"
+    git(codex_box.box.tmp, "clone", "-q", str(origin), str(other))
+    commit(local, "later.txt")
+    codex_box.here.session(local)
+    with pytest.raises(MoveError, match="1 unpushed commits: push them"):
+        codex_box.send(Remote("box", str(other)))
+    result = codex_box.send(Remote("box", str(other)), SendOptions(dirty=True, copy=True))
+    assert Path(result.received.cwd, "later.txt").exists()
+    assert codex_box.here.file(CODEX_ID).exists()
+
+
+def test_send_refuses_a_codex_session_without_a_folder(codex_box: CodexBox) -> None:
+    codex_box.here.session("/old").write_text("{}\n")
+    with pytest.raises(MoveError, match="records no working directory"):
+        codex_box.send(Remote("box"))
+
+
+def test_send_codex_needs_a_newer_resumove_there(
+    codex_box: CodexBox, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(sender, "RECEIVES_CODEX_SINCE", (99, 0, 0))
+    plain = codex_box.box.tmp / "plain"
+    plain.mkdir()
+    codex_box.here.session(plain)
+    with pytest.raises(MoveError, match="cannot receive, upgrade it to 99.0.0"):
+        codex_box.send(Remote("box"))

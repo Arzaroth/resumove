@@ -11,18 +11,20 @@ from pathlib import Path
 
 import pytest
 
-from resumove import __version__
+from resumove import __version__, codex
 from resumove.archive import Manifest, build, sha256
 from resumove.cli import main, report
 from resumove.mover import MovePlan
 from resumove.store import Session
 
+from .codexhome import CODEX_ID, CodexHome
 from .conftest import OLD_CWD, SESSION_ID, make_session
 
 
 @pytest.fixture(autouse=True)
-def isolated_config(config: Path, monkeypatch) -> None:
+def isolated_config(config: Path, tmp_path: Path, monkeypatch) -> None:
     monkeypatch.setenv("CLAUDE_CONFIG_DIR", str(config))
+    monkeypatch.setenv("CODEX_HOME", str(tmp_path / "codex"))
 
 
 def test_main_moves_session(config: Path, target: Path, capsys) -> None:
@@ -31,6 +33,15 @@ def test_main_moves_session(config: Path, target: Path, capsys) -> None:
     out = capsys.readouterr().out
     assert f"from {OLD_CWD}" in out
     assert f"claude --resume {SESSION_ID}" in out
+
+
+def test_main_moves_a_codex_session(target: Path, tmp_path: Path, capsys) -> None:
+    home = CodexHome(tmp_path / "codex")
+    home.session("/old")
+    assert main([CODEX_ID, str(target)]) == 0
+    out = capsys.readouterr().out
+    assert "from /old" in out and f"codex resume {CODEX_ID}" in out
+    assert codex.recorded_cwd(home.file(CODEX_ID)) == str(target)
 
 
 def test_main_reports_errors(capsys, target: Path) -> None:
