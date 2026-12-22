@@ -7,6 +7,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+
+- Codex conversations, moved to another folder or machine like Claude Code's,
+  with the subagents they spawned. The id tells which tool it belongs to.
+  Both machines need this version to send one.
+
 ## [0.2.0] - 2026-12-16
 
 ### Added

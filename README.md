@@ -1,7 +1,7 @@
 # resumove
 
-Move a Claude Code conversation to another folder, so `claude --resume <id>` finds it
-when run from there.
+Move a Claude Code or Codex conversation to another folder or machine, so
+`claude --resume <id>` or `codex resume <id>` continues it there.
 
 Claude Code files each conversation under `~/.claude/projects/<folder>/`, where
 `<folder>` is the working directory with every non-alphanumeric character turned
@@ -9,6 +9,11 @@ into `-`. `claude --resume` only lists conversations of the current folder. This
 tool moves the transcript (`<id>.jsonl`) and its companion directory (tool
 results, subagent logs) to the target folder's project, and rewrites the recorded
 `cwd` and the paths into that companion directory.
+
+Codex keeps every conversation under `~/.codex/sessions/<date>/` and records its
+folder inside. For those, the tool rewrites the recorded folder and workspace roots,
+in the conversation and in the subagents it spawned, and updates Codex's own index.
+The id tells which of the two a conversation belongs to.
 
 ## Usage
 
@@ -39,6 +44,8 @@ branch it last ran on: the main checkout when it is on that branch (fast-forward
 if it is behind), the worktree already on it when that one is at the session's
 commit, else a new worktree, made with `wt` when it is installed and under
 `<repo>.worktrees/<branch>` otherwise. Nothing is applied over local changes.
+Codex does not record a branch change, so its conversations go with the branch their
+checkout is on now. Sending one needs resumove 0.3.0 or later on both machines.
 
 | Flag | Effect |
 | --- | --- |
@@ -50,6 +57,12 @@ commit, else a new worktree, made with `wt` when it is installed and under
 Locally, it refuses to move a conversation that is still open in a running `claude`
 (read from `~/.claude/sessions/`), to overwrite anything at the destination, or to
 encode a target path longer than 200 characters. `CLAUDE_CONFIG_DIR` is honoured.
+
+For Codex, it refuses a conversation that a running `codex` has open (including the one
+behind T3 Code), one that is archived or compressed, and one that shares its history with
+another after a rewind. A subagent only moves with its parent. A thread's name goes to
+`session_index.jsonl` on the other machine, but Codex may still show the first message
+as its title there. `CODEX_HOME` is honoured.
 
 File paths mentioned inside the conversation itself are left untouched.
 

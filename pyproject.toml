@@ -4,7 +4,7 @@ build-backend = "hatchling.build"
 
 [project]
 name = "resumove"
-description = "Move a Claude Code conversation to another folder so it can be resumed from there."
+description = "Move a Claude Code or Codex conversation to another folder or machine"
 authors = [
     {name = "Marc-Etienne Barrut", email = "lekva+github@arzaroth.com"},
 ]
