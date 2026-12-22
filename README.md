@@ -60,7 +60,8 @@ encode a target path longer than 200 characters. `CLAUDE_CONFIG_DIR` is honoured
 
 For Codex, it refuses a conversation that a running `codex` has open (including the one
 behind T3 Code), one that is archived or compressed, and one that shares its history with
-another after a rewind. A subagent only moves with its parent. A thread's name goes to
+another after a rewind. A session that goes on while it is being sent stays on both machines, and
+the report says so. A subagent only moves with its parent. A thread's name goes to
 `session_index.jsonl` on the other machine, but Codex may still show the first message
 as its title there. `CODEX_HOME` is honoured.
 

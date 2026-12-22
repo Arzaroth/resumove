@@ -7,6 +7,7 @@ from __future__ import annotations
 import json
 import sys
 from pathlib import Path
+from typing import Any
 
 import pytest
 
@@ -301,6 +302,27 @@ def test_send_moves_a_codex_session_with_its_subagents(codex_box: CodexBox) -> N
     assert there.turns() == []
     assert codex.thread_name(there.path, CODEX_ID) == "My thread"
     assert f"codex resume {CODEX_ID}" in report_sent(result, Remote("box"))
+
+
+def test_send_keeps_a_codex_session_that_went_on_meanwhile(
+    codex_box: CodexBox, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    here, plain = codex_box.here, codex_box.box.tmp / "plain"
+    target = codex_box.box.tmp / "target"
+    plain.mkdir()
+    target.mkdir()
+    path = here.session(plain)
+    deliver = sender.deliver
+
+    def slow(*args: Any, **kwargs: Any) -> Any:
+        delivered = deliver(*args, **kwargs)
+        path.write_bytes(path.read_bytes() + b"{}\n")
+        return delivered
+
+    monkeypatch.setattr(sender, "deliver", slow)
+    result = codex_box.send(Remote("box", str(target)))
+    assert not result.removed and path.exists()
+    assert "it is on both machines now" in report_sent(result, Remote("box"))
 
 
 def test_send_carries_a_codex_checkouts_work(codex_box: CodexBox) -> None:

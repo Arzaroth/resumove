@@ -5,13 +5,16 @@
 from __future__ import annotations
 
 import datetime as dt
+import hashlib
 import json
+import os
 import re
 import sqlite3
+import tomllib
 import uuid
-from collections.abc import Iterable, Mapping
-from contextlib import closing
-from dataclasses import dataclass, field
+from collections.abc import Iterable, Iterator, Mapping
+from contextlib import ExitStack, closing, contextmanager
+from dataclasses import dataclass, field, replace
 from pathlib import Path
 
 from .errors import MoveError
@@ -26,7 +29,7 @@ _ROOTS = re.compile(rb'"(?:runtime_)?workspace_roots":\[(?:"(?:[^"\\]|\\.)*",?)*
 def codex_home(env: Mapping[str, str]) -> Path:
     configured = env.get("CODEX_HOME")
     if configured:
-        return Path(configured)
+        return Path(configured).absolute()
     return Path.home() / ".codex"
 
 
@@ -36,6 +39,7 @@ class CodexSession:
     home: Path
     rollout: str
     agents: list[str] = field(default_factory=list)
+    digests: list[str] | None = None
 
     @property
     def transcript(self) -> Path:
@@ -60,11 +64,30 @@ class CodexSession:
             "name": thread_name(self.home, self.id),
         }
 
+    def digest(self) -> list[str]:
+        return [
+            hashlib.sha256((self.sessions / rollout).read_bytes()).hexdigest()
+            for rollout in self.rollouts
+        ]
+
+    def pinned(self) -> CodexSession:
+        """This session as it is now, which remove() then refuses to delete once it changed."""
+        return replace(self, digests=self.digest())
+
+    def _changed(self) -> bool:
+        if self.digests is None:
+            return False
+        now = find_session(self.home, self.id)
+        return now is None or now.rollouts != self.rollouts or self.digest() != self.digests
+
     def remove(self) -> None:
-        forget_history(self.home, self.ids)
-        forget_threads(self.home, self.ids)
-        for rollout in self.rollouts:
-            (self.sessions / rollout).unlink()
+        with held(self):
+            if self._changed():
+                raise MoveError(f"session {self.id} changed since it was read")
+            forget_history(self.home, self.ids)
+            forget_threads(self.home, self.ids)
+            for rollout in self.rollouts:
+                (self.sessions / rollout).unlink()
 
 
 def rollout_id(rollout: str) -> str:
@@ -138,7 +161,26 @@ def find_session(home: Path, session_id: str) -> CodexSession | None:
             f"session {session_id} shares its history with another codex session, "
             "which resumove cannot move"
         )
+    for child in _descendants(home, session_id) - set(session.ids):
+        if left := existing(home, child):
+            raise MoveError(
+                f"session {session_id} spawned a subagent that is archived or compressed: {left}"
+            )
     return session
+
+
+def _descendants(home: Path, session_id: str) -> set[str]:
+    found: set[str] = set()
+    for database in _databases(home, "state_*.sqlite"):
+        with _database(database) as con:
+            edges = con.execute(
+                "SELECT parent_thread_id, child_thread_id FROM thread_spawn_edges"
+            ).fetchall()
+        reached = {session_id}
+        while new := {child for parent, child in edges if parent in reached} - reached:
+            reached |= new
+        found |= reached - {session_id}
+    return found
 
 
 def recorded_cwd(transcript: Path) -> str | None:
@@ -175,6 +217,17 @@ def _quoted(value: str) -> bytes:
     return json.dumps(value, ensure_ascii=False).encode()
 
 
+def rehome(data: bytes, new_cwd: Path) -> bytes:
+    """Set the folder a rollout says it started in, which is the one codex lists it under."""
+    first, newline, rest = data.partition(b"\n")
+    try:
+        started = json.loads(first)["payload"]["cwd"]
+    except (ValueError, KeyError, TypeError):
+        return data
+    first = first.replace(b'"cwd":' + _quoted(started), b'"cwd":' + _quoted(str(new_cwd)), 1)
+    return first + newline + rest
+
+
 def relocate(data: bytes, old_cwd: str, new_cwd: Path) -> bytes:
     old, new = _quoted(old_cwd), _quoted(str(new_cwd))
     old_uri, new_uri = _quoted(Path(old_cwd).as_uri()), _quoted(new_cwd.as_uri())
@@ -185,36 +238,62 @@ def relocate(data: bytes, old_cwd: str, new_cwd: Path) -> bytes:
     return _ROOTS.sub(lambda roots: roots[0].replace(old, new), data)
 
 
-def is_open(home: Path, session_id: str) -> bool:
+@contextmanager
+def held(session: CodexSession) -> Iterator[None]:
+    """Hold the locks a running codex takes to write these rollouts, so none can meanwhile."""
     import fcntl
 
-    try:
-        lock = (home / "thread-writer-locks" / f"{session_id}.lock").open("rb")
-    except OSError:
-        return False
-    with lock:
-        try:
-            fcntl.flock(lock, fcntl.LOCK_SH | fcntl.LOCK_NB)
-        except BlockingIOError:
-            return True
-    return False
+    with ExitStack() as locks:
+        for session_id in session.ids:
+            path = session.home / "thread-writer-locks" / f"{session_id}.lock"
+            if not path.exists():
+                continue
+            lock = locks.enter_context(path.open("rb"))
+            try:
+                fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+            except BlockingIOError:
+                raise MoveError(
+                    f"session {session.id} is open in a running codex, quit it first"
+                ) from None
+        yield
 
 
 def refuse_open(session: CodexSession) -> None:
-    if any(is_open(session.home, session_id) for session_id in session.ids):
-        raise MoveError(f"session {session.id} is open in a running codex, quit it first")
+    with held(session):
+        pass
+
+
+def _databases(home: Path, pattern: str) -> list[Path]:
+    """Codex's databases, which `sqlite_home` and CODEX_SQLITE_HOME can put outside its home."""
+    config = home / "config.toml"
+    try:
+        settings = tomllib.loads(config.read_text(encoding="utf-8")) if config.is_file() else {}
+    except tomllib.TOMLDecodeError as error:
+        raise MoveError(f"cannot read {config}: {error}") from None
+    configured = [settings.get("sqlite_home"), os.environ.get("CODEX_SQLITE_HOME")]
+    folders = [home, *(home / Path(folder).expanduser() for folder in configured if folder)]
+    return sorted({path.resolve() for folder in folders for path in folder.glob(pattern)})
+
+
+@contextmanager
+def _database(path: Path) -> Iterator[sqlite3.Connection]:
+    try:
+        with closing(sqlite3.connect(path, timeout=10)) as con, con:
+            yield con
+    except sqlite3.Error as error:
+        raise MoveError(f"codex's database {path}: {error}") from error
 
 
 def _delete(database: Path, tables: Iterable[str], column: str, ids: list[str]) -> None:
     marks = ", ".join("?" * len(ids))
-    with closing(sqlite3.connect(database, timeout=10)) as con, con:
+    with _database(database) as con:
         con.execute("PRAGMA foreign_keys = ON")
         for table in tables:
             con.execute(f"DELETE FROM {table} WHERE {column} IN ({marks})", ids)
 
 
 def _tables_with(database: Path, column: str) -> list[str]:
-    with closing(sqlite3.connect(f"{database.as_uri()}?mode=ro", uri=True)) as con:
+    with _database(database) as con:
         rows = con.execute(
             "SELECT m.name FROM sqlite_master m WHERE m.type = 'table' AND EXISTS "
             "(SELECT 1 FROM pragma_table_info(m.name) c WHERE c.name = ?)",
@@ -225,12 +304,12 @@ def _tables_with(database: Path, column: str) -> list[str]:
 
 def forget_history(home: Path, ids: list[str]) -> None:
     """Drop the history codex derived from these rollouts: it holds byte offsets into them."""
-    for database in home.glob("thread_history_*.sqlite"):
+    for database in _databases(home, "thread_history_*.sqlite"):
         _delete(database, _tables_with(database, "thread_id"), "thread_id", ids)
 
 
 def forget_threads(home: Path, ids: list[str]) -> None:
-    for database in home.glob("state_*.sqlite"):
+    for database in _databases(home, "state_*.sqlite"):
         for column in ("parent_thread_id", "child_thread_id"):
             _delete(database, _tables_with(database, column), column, ids)
         _delete(database, ["threads"], "id", ids)
@@ -239,8 +318,8 @@ def forget_threads(home: Path, ids: list[str]) -> None:
 def set_thread_cwd(session: CodexSession, old_cwd: str, new_cwd: Path) -> None:
     marks = ", ".join("?" * len(session.agents))
     agents = [rollout_id(agent) for agent in session.agents]
-    for database in session.home.glob("state_*.sqlite"):
-        with closing(sqlite3.connect(database, timeout=10)) as con, con:
+    for database in _databases(session.home, "state_*.sqlite"):
+        with _database(database) as con:
             con.execute(
                 f"UPDATE threads SET cwd = ? WHERE id = ? OR (cwd = ? AND id IN ({marks}))",
                 [str(new_cwd), session.id, old_cwd, *agents],

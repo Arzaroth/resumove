@@ -90,6 +90,8 @@ def place_codex(manifest: Manifest, staging: Path, cwd: Path, home: Path) -> Pat
         for rollout, source in sources.items():
             destination = session.sessions / rollout
             data = codex.relocate(source.read_bytes(), manifest.source_cwd, cwd)
+            if rollout == session.rollout:
+                data = codex.rehome(data, cwd)
             destination.parent.mkdir(parents=True, exist_ok=True)
             written.append(destination)
             destination.write_bytes(data)

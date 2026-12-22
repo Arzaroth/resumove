@@ -93,11 +93,15 @@ def plan_codex_move(session: CodexSession, target: Path) -> CodexMovePlan:
 
 def execute_codex(plan: CodexMovePlan) -> None:
     session = plan.source
-    codex.forget_history(session.home, session.ids)
-    for rollout in reversed(session.rollouts):
-        path = session.sessions / rollout
-        write_like(path, codex.relocate(path.read_bytes(), plan.old_cwd, plan.target), path)
-    codex.set_thread_cwd(session, plan.old_cwd, plan.target)
+    with codex.held(session):
+        codex.forget_history(session.home, session.ids)
+        codex.set_thread_cwd(session, plan.old_cwd, plan.target)
+        for rollout in reversed(session.rollouts):
+            path = session.sessions / rollout
+            data = codex.relocate(path.read_bytes(), plan.old_cwd, plan.target)
+            if rollout == session.rollout:
+                data = codex.rehome(data, plan.target)
+            write_like(path, data, path)
 
 
 def write_like(path: Path, data: bytes, template: Path) -> None:

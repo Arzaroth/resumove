@@ -86,6 +86,7 @@ def git_state(cwd: str, branch: str | None, dirty: bool) -> GitState | None:
 
 def prepare_codex(session: CodexSession, dirty: bool = False) -> Prepared:
     codex.refuse_open(session)
+    session = session.pinned()
     cwd = codex.recorded_cwd(session.transcript)
     if cwd is None:
         raise MoveError(f"session {session.id} records no working directory")
@@ -195,11 +196,14 @@ def deliver(
     return parse_received(result.output), sent
 
 
-def finish(prepared: Prepared, copy: bool) -> bool:
+def finish(prepared: Prepared, copy: bool) -> tuple[bool, list[str]]:
     if copy:
-        return False
-    prepared.session.remove()
-    return True
+        return False, []
+    try:
+        prepared.session.remove()
+    except MoveError as error:
+        return False, [f"it is on both machines now, the one here was kept: {error}"]
+    return True, []
 
 
 def send(
@@ -220,5 +224,5 @@ def send(
     else:
         prepared = prepare(config, session_id, options.dirty, proc_root)
     received, sent = deliver(prepared, remote, connect(remote.host), options, which, progress)
-    removed = finish(prepared, options.copy)
-    return SendResult(prepared, received, sent.used, removed, sent.warnings)
+    removed, kept = finish(prepared, options.copy)
+    return SendResult(prepared, received, sent.used, removed, [*sent.warnings, *kept])

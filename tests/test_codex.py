@@ -29,6 +29,7 @@ def find(home: CodexHome, session_id: str = CODEX_ID) -> codex.CodexSession:
 
 
 def test_codex_home() -> None:
+    assert codex.codex_home({"CODEX_HOME": "here"}) == Path.cwd() / "here"
     assert codex.codex_home({"CODEX_HOME": "/x"}) == Path("/x")
     assert codex.codex_home({}) == Path.home() / ".codex"
 
@@ -143,6 +144,80 @@ def test_move_refuses_an_open_session(home: CodexHome, target: Path) -> None:
         with pytest.raises(MoveError, match="is open in a running codex"):
             plan_codex_move(find(home), target)
     assert plan_codex_move(find(home), target).old_cwd == "/old"
+
+
+def test_find_session_refuses_a_subagent_it_cannot_carry(home: CodexHome) -> None:
+    home.family("/old")
+    path = home.file(AGENT_ID)
+    path.rename(path.with_name(f"{path.name}.zst"))
+    with pytest.raises(MoveError, match=r"archived or compressed: .*\.zst"):
+        find(home)
+    path.with_name(f"{path.name}.zst").unlink()
+    assert find(home).agents == []
+
+
+def test_remove_keeps_a_session_that_changed(home: CodexHome) -> None:
+    path = home.session("/old")
+    pinned = find(home).pinned()
+    before = path.read_bytes()
+    path.write_bytes(before + b"{}\n")
+    with pytest.raises(MoveError, match="changed since it was read"):
+        pinned.remove()
+    path.write_bytes(before)
+    home.session("/old", AGENT_ID, **spawned_by(CODEX_ID))
+    with pytest.raises(MoveError, match="changed since it was read"):
+        pinned.remove()
+    assert path.exists() and len(home.threads()) == 2
+    home.file(AGENT_ID).unlink()
+    pinned.remove()
+    assert not path.exists()
+
+
+def test_a_session_that_changed_folder_is_listed_under_the_new_one(
+    home: CodexHome, target: Path
+) -> None:
+    path = home.session("/first")
+    turn = {"type": "turn_context", "payload": {"cwd": "/second"}}
+    with path.open("a") as out:
+        out.write(json.dumps(turn, separators=(",", ":")) + "\n")
+    execute_codex(plan_codex_move(find(home), target))
+    meta, middle, *_, last = map(json.loads, path.read_text().splitlines())
+    assert meta["payload"]["cwd"] == last["payload"]["cwd"] == str(target)
+    assert middle["payload"]["cwd"] == "/first"
+    assert codex.rehome(b"{}\n", target) == b"{}\n"
+
+
+@pytest.mark.parametrize("by", ["config", "env"])
+def test_databases_outside_the_codex_home(
+    home: CodexHome, target: Path, by: str, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    home.family("/old")
+    elsewhere = home.path / "db"
+    elsewhere.mkdir()
+    for database in home.path.glob("*.sqlite"):
+        database.rename(elsewhere / database.name)
+    if by == "env":
+        monkeypatch.setenv("CODEX_SQLITE_HOME", str(elsewhere))
+    else:
+        (home.path / "config.toml").write_text('sqlite_home = "db"\n')
+    execute_codex(plan_codex_move(find(home), target))
+    for database in elsewhere.iterdir():
+        database.rename(home.path / database.name)
+    assert home.turns() == [(OTHER_ID,)]
+    assert dict(home.threads())[CODEX_ID] == str(target)
+    (home.path / "config.toml").write_text("not toml")
+    with pytest.raises(MoveError, match="cannot read"):
+        find(home)
+
+
+def test_a_database_error_leaves_the_rollouts_alone(home: CodexHome, target: Path) -> None:
+    home.session("/old")
+    plan = plan_codex_move(find(home), target)
+    before = home.file(CODEX_ID).read_bytes()
+    (home.path / "state_5.sqlite").write_bytes(b"not a database, but long enough" * 40)
+    with pytest.raises(MoveError, match="codex's database .*state_5"):
+        execute_codex(plan)
+    assert home.file(CODEX_ID).read_bytes() == before
 
 
 def test_remove_forgets_the_session_and_its_subagents(home: CodexHome) -> None:
