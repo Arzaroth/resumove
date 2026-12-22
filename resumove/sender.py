@@ -71,6 +71,17 @@ class SendResult:
     warnings: list[str] = field(default_factory=list)
 
 
+def git_state(cwd: str, branch: str | None, dirty: bool) -> GitState | None:
+    state = gitstate.inspect(cwd, branch=branch)
+    if state and (state.dirty or state.unpushed) and not dirty:
+        changes = " and uncommitted changes" if state.dirty else ""
+        raise MoveError(
+            f"{state.top} has {state.unpushed} unpushed commits{changes}: "
+            "push them, or send with --dirty to carry them"
+        )
+    return state
+
+
 def prepare(
     config: Path, session_id: str, dirty: bool = False, proc_root: Path = PROC_ROOT
 ) -> Prepared:
@@ -80,13 +91,7 @@ def prepare(
     cwd = recorded_cwd(session.transcript)
     if cwd is None:
         raise MoveError(f"session {session_id} records no working directory")
-    state = gitstate.inspect(cwd, branch=recorded_branch(session.transcript))
-    if state and (state.dirty or state.unpushed) and not dirty:
-        changes = " and uncommitted changes" if state.dirty else ""
-        raise MoveError(
-            f"{state.top} has {state.unpushed} unpushed commits{changes}: "
-            "push them, or send with --dirty to carry them"
-        )
+    state = git_state(cwd, recorded_branch(session.transcript), dirty)
     payload = gitstate.payload(state) if state and dirty else {}
     manifest = Manifest(
         session_id=session_id,
@@ -169,11 +174,7 @@ def deliver(
 def finish(prepared: Prepared, copy: bool) -> bool:
     if copy:
         return False
-    session = prepared.session
-    session.transcript.unlink()
-    shutil.rmtree(session.artifacts, ignore_errors=True)
-    with contextlib.suppress(OSError):
-        session.project_dir.rmdir()
+    prepared.session.remove()
     return True
 
 

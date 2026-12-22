@@ -4,6 +4,8 @@
 
 from __future__ import annotations
 
+import contextlib
+import shutil
 import uuid
 from dataclasses import dataclass
 from pathlib import Path
@@ -23,6 +25,12 @@ class Session:
     @property
     def artifacts(self) -> Path:
         return self.project_dir / self.id
+
+    def remove(self) -> None:
+        self.transcript.unlink()
+        shutil.rmtree(self.artifacts, ignore_errors=True)
+        with contextlib.suppress(OSError):
+            self.project_dir.rmdir()
 
 
 def find_session(projects_dir: Path, session_id: str) -> Session:
