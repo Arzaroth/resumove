@@ -172,6 +172,8 @@ def find_session(home: Path, session_id: str) -> CodexSession | None:
 def _descendants(home: Path, session_id: str) -> set[str]:
     found: set[str] = set()
     for database in _databases(home, "state_*.sqlite"):
+        if not _tables_with(database, "child_thread_id"):
+            continue
         with _database(database) as con:
             edges = con.execute(
                 "SELECT parent_thread_id, child_thread_id FROM thread_spawn_edges"

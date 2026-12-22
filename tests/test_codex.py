@@ -156,6 +156,15 @@ def test_find_session_refuses_a_subagent_it_cannot_carry(home: CodexHome) -> Non
     assert find(home).agents == []
 
 
+def test_an_older_state_database_does_not_stop_a_move(home: CodexHome, target: Path) -> None:
+    home.session("/old")
+    home._create("state_3", "CREATE TABLE threads (id TEXT PRIMARY KEY, cwd TEXT);")
+    execute_codex(plan_codex_move(find(home), target))
+    assert home.threads() == [(CODEX_ID, str(target))]
+    find(home).remove()
+    assert home.threads() == []
+
+
 def test_remove_keeps_a_session_that_changed(home: CodexHome) -> None:
     path = home.session("/old")
     pinned = find(home).pinned()
